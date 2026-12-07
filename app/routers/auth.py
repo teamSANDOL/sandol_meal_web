@@ -20,11 +20,13 @@ from app.services.keycloak_service import (
     validate_token_claims,
 )
 from app.services.session_service import (
+    SessionData,
     clear_session_cookie,
     create_login_state,
     create_session,
     can_access_login_after,
     delete_session,
+    get_optional_session,
     get_session,
     has_admin_role,
     pop_login_state,
@@ -32,6 +34,13 @@ from app.services.session_service import (
 )
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
+
+
+def _landing_route(session: SessionData) -> str:
+    """Return the console route this session can actually use."""
+    return (
+        "admin_dashboard_page" if has_admin_role(session) else "owner_restaurants_page"
+    )
 
 
 @router.get("/login", name="login")
@@ -76,7 +85,21 @@ async def callback(
 
     login_state = pop_login_state(state)
     if login_state is None:
-        raise HTTPException(Config.HttpStatus.BAD_REQUEST, "invalid_or_expired_state")
+        # Typical when the same email link is opened in a second tab: the first
+        # tab already consumed (or replaced) the single-use state. The code is
+        # never exchanged here; send the user somewhere harmless instead of a 400.
+        session = get_optional_session(request)
+        logger.info(
+            "auth_callback: invalid/expired state; %s",
+            "session exists, going to landing page"
+            if session is not None
+            else "restarting login flow",
+        )
+        route = "login" if session is None else _landing_route(session)
+        return RedirectResponse(
+            str(request.url_for(route)),
+            status_code=Config.HttpStatus.FOUND,
+        )
 
     try:
         token = exchange_code_for_token(
@@ -113,11 +136,7 @@ async def callback(
     )
     # Land on the console the account can actually use; the landing page never
     # advertises the admin entry point.
-    landing_route = (
-        "admin_dashboard_page"
-        if has_admin_role(session_data)
-        else "owner_restaurants_page"
-    )
+    landing_route = _landing_route(session_data)
     login_after = login_state["login_after"]
     redirect_target = (
         login_after

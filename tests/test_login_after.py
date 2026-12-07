@@ -6,8 +6,10 @@ from urllib.parse import parse_qs, urlsplit
 from fastapi.testclient import TestClient
 
 import main
+from app.config import Config
 from app.routers import auth
 from app.services.session_service import (
+    create_session,
     create_login_state,
     pop_login_state,
     safe_login_after,
@@ -108,6 +110,35 @@ def test_callback_checks_roles_against_encoded_destination(monkeypatch: Any) -> 
 
     assert response.status_code == 302
     assert response.headers["location"].endswith("/meal-web/owner/restaurants")
+
+
+def test_callback_with_stale_state_and_session_goes_to_landing() -> None:
+    """A consumed state with a live session lands on the console, not a 400."""
+    session_id, _ = create_session(
+        user_id="u", roles=[], expires_at=2_000_000_000, token_metadata={}
+    )
+    with TestClient(main.app, follow_redirects=False) as client:
+        client.cookies.set(Config.SESSION_COOKIE_NAME, session_id)
+        response = client.get("/auth/callback?code=code&state=stale")
+
+    assert response.status_code == 302
+    assert response.headers["location"].endswith("/meal-web/owner/restaurants")
+
+
+def test_callback_with_stale_state_without_session_restarts_login(
+    monkeypatch: Any,
+) -> None:
+    """Without a session the login flow restarts and the code is never used."""
+
+    def fail_exchange(**_kwargs: str) -> dict[str, str]:
+        raise AssertionError("code must not be exchanged")
+
+    monkeypatch.setattr(auth, "exchange_code_for_token", fail_exchange)
+    with TestClient(main.app, follow_redirects=False) as client:
+        response = client.get("/auth/callback?code=code&state=stale")
+
+    assert response.status_code == 302
+    assert response.headers["location"].endswith("/meal-web/auth/login")
 
 
 def test_safe_login_after_rejects_external_and_path_escape_values() -> None:
