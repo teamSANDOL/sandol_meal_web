@@ -97,6 +97,12 @@ async def http_exception_handler(request: Request, exc: HTTPException):
     if detail == "invalid_csrf_token":
         title = "요청을 다시 시도해주세요"
         message = "보안 검증에 실패했습니다. 페이지를 새로고침한 뒤 다시 시도해주세요."
+    elif detail == "login_cancelled":
+        title = "로그인이 취소됐어요"
+        message = "다시 로그인하려면 홈에서 로그인을 눌러주세요."
+    elif detail == "login_failed":
+        title = "로그인을 완료하지 못했어요"
+        message = "로그인 설정에 문제가 있어요. 잠시 후 다시 시도하거나 관리자에게 문의해주세요."
 
     return templates.TemplateResponse(
         request,
