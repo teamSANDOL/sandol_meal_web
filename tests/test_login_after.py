@@ -141,6 +141,52 @@ def test_callback_with_stale_state_without_session_restarts_login(
     assert response.headers["location"].endswith("/meal-web/auth/login")
 
 
+def test_callback_expired_authentication_restarts_login() -> None:
+    """Keycloak's authentication_expired (e.g. after email verification) restarts."""
+    state = create_login_state(nonce="n", code_verifier="v")
+    with TestClient(main.app, follow_redirects=False) as client:
+        response = client.get(
+            "/auth/callback",
+            params={
+                "error": "temporarily_unavailable",
+                "error_description": "authentication_expired",
+                "state": state,
+            },
+        )
+
+    assert response.status_code == 302
+    assert response.headers["location"].endswith("/meal-web/auth/login")
+    assert pop_login_state(state) is None
+
+
+def test_callback_config_error_stops_instead_of_looping() -> None:
+    """A repeatable Keycloak error shows an error page instead of restarting."""
+    payload = "<script>alert(1)</script>"
+    with TestClient(main.app, follow_redirects=False) as client:
+        for error in ("invalid_scope", "unauthorized_client", payload):
+            response = client.get(
+                "/auth/callback",
+                params={"error": error, "error_description": payload, "state": "s"},
+                headers={"accept": "text/html"},
+            )
+            assert response.status_code == 400
+            assert "location" not in response.headers
+            assert "로그인을 완료하지 못했어요" in response.text
+            assert payload not in response.text
+
+
+def test_callback_access_denied_shows_cancelled_page() -> None:
+    """User cancellation does not bounce straight back to Keycloak."""
+    with TestClient(main.app, follow_redirects=False) as client:
+        response = client.get(
+            "/auth/callback?error=access_denied&state=s",
+            headers={"accept": "text/html"},
+        )
+
+    assert response.status_code == 400
+    assert "로그인이 취소됐어요" in response.text
+
+
 def test_safe_login_after_rejects_external_and_path_escape_values() -> None:
     """The validator defends the callback even if cached state is tampered with."""
     assert safe_login_after("/meal-web/admin?tab=users") == "/meal-web/admin?tab=users"
