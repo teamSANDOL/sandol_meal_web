@@ -20,11 +20,13 @@ from app.services.keycloak_service import (
     validate_token_claims,
 )
 from app.services.session_service import (
+    SessionData,
     clear_session_cookie,
     create_login_state,
     create_session,
     can_access_login_after,
     delete_session,
+    get_optional_session,
     get_session,
     has_admin_role,
     pop_login_state,
@@ -32,6 +34,30 @@ from app.services.session_service import (
 )
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
+
+# Keycloak sends this when the browser comes back to an expired authentication
+# session (e.g. after finishing an emailed verification link). A fresh login
+# starts a new session, so restarting cannot loop.
+_RESTARTABLE_ERROR_DESCRIPTIONS = {"authentication_expired"}
+# Any other error (invalid_scope, unauthorized_client, ...) is returned again
+# on every attempt, so restarting would bounce between Keycloak and here forever.
+_LOGGED_OAUTH_ERRORS = {
+    "access_denied",
+    "invalid_request",
+    "invalid_scope",
+    "login_required",
+    "server_error",
+    "temporarily_unavailable",
+    "unauthorized_client",
+    "unsupported_response_type",
+}
+
+
+def _landing_route(session: SessionData) -> str:
+    """Return the console route this session can actually use."""
+    return (
+        "admin_dashboard_page" if has_admin_role(session) else "owner_restaurants_page"
+    )
 
 
 @router.get("/login", name="login")
@@ -65,8 +91,12 @@ async def callback(
     request: Request,
     code: str | None = None,
     state: str | None = None,
+    error: str | None = None,
+    error_description: str | None = None,
 ) -> RedirectResponse:
     """Handle Keycloak callback, create a server-side session, and redirect home."""
+    if error is not None:
+        return _handle_oauth_error(request, error, error_description, state)
     if not code or not state:
         logger.info("auth_callback: missing code/state; restarting login flow")
         return RedirectResponse(
@@ -76,7 +106,21 @@ async def callback(
 
     login_state = pop_login_state(state)
     if login_state is None:
-        raise HTTPException(Config.HttpStatus.BAD_REQUEST, "invalid_or_expired_state")
+        # Typical when the same email link is opened in a second tab: the first
+        # tab already consumed (or replaced) the single-use state. The code is
+        # never exchanged here; send the user somewhere harmless instead of a 400.
+        session = get_optional_session(request)
+        logger.info(
+            "auth_callback: invalid/expired state; %s",
+            "session exists, going to landing page"
+            if session is not None
+            else "restarting login flow",
+        )
+        route = "login" if session is None else _landing_route(session)
+        return RedirectResponse(
+            str(request.url_for(route)),
+            status_code=Config.HttpStatus.FOUND,
+        )
 
     try:
         token = exchange_code_for_token(
@@ -113,11 +157,7 @@ async def callback(
     )
     # Land on the console the account can actually use; the landing page never
     # advertises the admin entry point.
-    landing_route = (
-        "admin_dashboard_page"
-        if has_admin_role(session_data)
-        else "owner_restaurants_page"
-    )
+    landing_route = _landing_route(session_data)
     login_after = login_state["login_after"]
     redirect_target = (
         login_after
@@ -128,6 +168,31 @@ async def callback(
     set_session_cookie(response, session_id, max_age=max(1, expires_at - now_ts()))
     logger.info("auth_callback: session created for Keycloak subject")
     return response
+
+
+def _handle_oauth_error(
+    request: Request,
+    error: str,
+    error_description: str | None,
+    state: str | None,
+) -> RedirectResponse:
+    """Restart only for an expired auth session; show an error page otherwise."""
+    if state:
+        _ = pop_login_state(state)
+    # Only allow-listed values reach the log; the query string is user-controlled.
+    logged_error = error if error in _LOGGED_OAUTH_ERRORS else "other"
+    if (
+        error == "temporarily_unavailable"
+        and error_description in _RESTARTABLE_ERROR_DESCRIPTIONS
+    ):
+        logger.info("auth_callback: authentication expired; restarting login flow")
+        return RedirectResponse(
+            str(request.url_for("login")),
+            status_code=Config.HttpStatus.FOUND,
+        )
+    logger.warning("auth_callback: Keycloak returned error=%s", logged_error)
+    detail = "login_cancelled" if error == "access_denied" else "login_failed"
+    raise HTTPException(Config.HttpStatus.BAD_REQUEST, detail)
 
 
 @router.post("/logout")
