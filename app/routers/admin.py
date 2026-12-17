@@ -91,7 +91,7 @@ async def _manager_request_count(session: SessionData, restaurant_id: int) -> in
 
 
 # --------------------------------------------------------------------------- #
-# 대시보드 (A7 / A8)
+# 대시보드
 # --------------------------------------------------------------------------- #
 
 
@@ -1209,7 +1209,7 @@ async def update_admin_meal(request: Request, meal_id: int) -> Response:
     name="delete_admin_meal",
 )
 async def delete_admin_meal(request: Request, meal_id: int) -> Response:
-    """Delete a meal record from the admin workflow (A1)."""
+    """Delete a meal record from the admin workflow."""
     session, _ = await ph.post_session(request, admin=True)
     try:
         await meal_service_client.delete_meal(

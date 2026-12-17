@@ -14,7 +14,7 @@ from app.services.session_service import SessionData, has_admin_role
 
 router = APIRouter(prefix="/owner", tags=["Owner"])
 
-#: meal-service has no manager-request rejection endpoint yet (spec item B1).
+#: meal-service has no manager-request rejection endpoint yet.
 MANAGER_REJECT_UNSUPPORTED = (
     "매니저 신청 거절은 아직 학식 서비스에서 지원하지 않습니다. "
     "승인만 가능하며, 거절 기능은 준비 중입니다."
@@ -186,7 +186,7 @@ async def owner_restaurant_detail_page(  # noqa: PLR0913
         pending_count = await _pending_manager_request_count(session, restaurant_id)
 
         if tab == "managers":
-            # Listing managers is admin-only in meal-service today (spec item B3).
+            # Listing managers is admin-only in meal-service today.
             try:
                 manager_data = await meal_service_client.list_restaurant_managers(
                     user_id=session["user_id"],
@@ -221,7 +221,7 @@ async def owner_restaurant_detail_page(  # noqa: PLR0913
         tab=tab,
         request_status_filter=status,
         pending_request_count=pending_count,
-        # meal-service PATCH /restaurants/{id} is admin-only (spec item B2).
+        # meal-service PATCH /restaurants/{id} is admin-only.
         can_edit=False,
         error_message=error_message,
         success_message=message,
@@ -438,7 +438,7 @@ async def create_manager_request_web(request: Request) -> Response:
 
 
 # --------------------------------------------------------------------------- #
-# 식단 관리 (A2)
+# 식단 관리
 # --------------------------------------------------------------------------- #
 
 
